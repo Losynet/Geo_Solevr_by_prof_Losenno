@@ -15,9 +15,10 @@ keys_to_init = [
     'input_fmt', 'target_fmt', 'chosen_diag_strategy', 
     'current_quiz_options', 'step_sub_state', 'quiz_target_options',
     'current_available_vars', 'user_targets', 'goals_met', 'uploaded_df',
+    'fmt_in_box', 'fmt_out_box',
     # Variabili Input (Preservate)
     'in_side_a','in_side_b','in_side_c','in_side_d','in_e','in_f',
-    'in_al','in_be','in_ga','in_de', 'last_feedback',
+    'in_al','in_be','in_ga','in_de', 'in_area', 'last_feedback', 'data_imported',
     # Variabili DMS
     'in_al_d','in_al_m','in_al_s',
     'in_be_d','in_be_m','in_be_s',
@@ -27,7 +28,8 @@ keys_to_init = [
 
 for k in keys_to_init:
     if k not in st.session_state:
-        if k in ['interactive_mode', 'goals_met', 'strategy_solved']: val = False
+        if k in ['interactive_mode', 'goals_met', 'strategy_solved', 'data_imported']: val = False
+        elif k in ['input_fmt', 'target_fmt', 'fmt_in_box', 'fmt_out_box']: val = 'GON (Centesimali)'
         elif k == 'step_index': val = 0
         elif k in ['master_plan', 'user_targets']: val = []
         elif k == 'current_available_vars': val = set()
@@ -107,9 +109,15 @@ def convert_single_val(val, from_u, to_u):
     return val
 
 def manual_conversion_callback():
+    if st.session_state.fmt_out_box == '-- Seleziona --':
+        st.toast("⚠️ Seleziona un formato di destinazione per la conversione.", icon="⚠️")
+        return
+
     u_in = get_unit_factor(st.session_state.fmt_in_box)
     u_out = get_unit_factor(st.session_state.fmt_out_box)
-    if u_in == u_out: return
+    if u_in == u_out:
+        st.toast("ℹ️ I formati di input e output sono identici.", icon="ℹ️")
+        return
     
     for k in ['in_al', 'in_be', 'in_ga', 'in_de']:
         # 1. Converti tutto in RADIANTI
@@ -139,6 +147,7 @@ def manual_conversion_callback():
             
     st.session_state.fmt_in_box = st.session_state.fmt_out_box
     st.session_state.input_fmt = st.session_state.fmt_out_box
+    st.session_state.fmt_out_box = '-- Seleziona --'
     st.toast(f"✅ Conversione {u_in} -> {u_out} completata!")
 
 # --- DEFINIZIONE FUNZIONE DI RESET (Definita PRIMA della Sidebar) ---
@@ -159,7 +168,12 @@ def clear_solution_state():
 
 def full_reset():
     for k in keys_to_init:
-        st.session_state[k] = 0.0
+        if k in ['interactive_mode', 'goals_met', 'strategy_solved', 'data_imported']: st.session_state[k] = False
+        elif k in ['input_fmt', 'target_fmt', 'fmt_in_box', 'fmt_out_box']: st.session_state[k] = 'GON (Centesimali)'
+        elif str(k).startswith('in_'): st.session_state[k] = 0.0
+        elif k == 'user_targets': st.session_state[k] = []
+        elif k in ['uploaded_df', 'last_feedback']: st.session_state[k] = None
+        else: st.session_state[k] = 0.0
     clear_solution_state()
 
 def make_compact_table(data_dict, keys, engine, exclude_keys=None, is_input_table=False):
@@ -233,8 +247,8 @@ class GeoSolverEngine:
     def __init__(self):
         self.dati = {}; self.unit = 'gon'; self.steps = []; self.input_snapshot = {}; self.area_mode = None; self.main_diagonal = None
         self.labels = {
-            'c': ('c', 'Lato c (AB)'), 'd': ('d', 'Lato d (BC)'),
-            'a': ('a', 'Lato a (CD)'), 'b': ('b', 'Lato b (DA)'),
+            'a': ('a', 'Lato a (AB)'), 'b': ('b', 'Lato b (BC)'),
+            'c': ('c', 'Lato c (CD)'), 'd': ('d', 'Lato d (DA)'),
             'e': ('e', 'Diag. e (AC)'), 'f': ('f', 'Diag. f (BD)'),
             'alpha': (r'\alpha', 'Angolo α (A)'), 'beta': (r'\beta', 'Angolo β (B)'),
             'gamma': (r'\gamma', 'Angolo γ (C)'), 'delta': (r'\delta', 'Angolo δ (D)'),
@@ -254,10 +268,10 @@ class GeoSolverEngine:
         }
         self.text_labels = {k: v[1] for k, v in self.labels.items()}
         self.tri_defs = [
-            {'name': 'ABC', 'sides': ['c','d','e'], 'angles': ['beta','gamma1','alpha1'], 'area': 'Area1'},
-            {'name': 'ADC', 'sides': ['b','a','e'], 'angles': ['delta','gamma2','alpha2'], 'area': 'Area2'},
-            {'name': 'ABD', 'sides': ['c','b','f'], 'angles': ['alpha','delta1','beta1'], 'area': 'Area1'},
-            {'name': 'BCD', 'sides': ['d','a','f'], 'angles': ['gamma','delta2','beta2'], 'area': 'Area2'}
+            {'name': 'ABC', 'sides': ['a','b','e'], 'angles': ['beta','gamma1','alpha1'], 'area': 'Area1'},
+            {'name': 'ADC', 'sides': ['d','c','e'], 'angles': ['delta','gamma2','alpha2'], 'area': 'Area2'},
+            {'name': 'ABD', 'sides': ['a','d','f'], 'angles': ['alpha','delta1','beta1'], 'area': 'Area1'},
+            {'name': 'BCD', 'sides': ['b','c','f'], 'angles': ['gamma','delta2','beta2'], 'area': 'Area2'}
         ]
 
     def set_dati(self, data, unit):
@@ -286,7 +300,7 @@ class GeoSolverEngine:
         if valid_methods is None: valid_methods = [method]
         if alternatives is None: alternatives = {}
         if method not in alternatives:
-            alternatives[method] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(res, k, True, 4)}}}"}
+            alternatives[method] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(res, k, True, 4)}}}", 'deps': deps or []}
         
         self.steps.append({
             'titolo': f"Calcolo {self.get_name(k)}", 'target_key': k, 'method': method,
@@ -308,7 +322,7 @@ class GeoSolverEngine:
             tot_str = "180^\circ" if self.unit != 'gon' else "200^g"
             lit = fr"{self.get_sym(ang)} = {tot_str} - ({self.get_sym(others[0])} + {self.get_sym(others[1])})"
             num = fr"{tot_str} - ({self.fmt(self.dati[others[0]],others[0],True,is_input=True)} + {self.fmt(self.dati[others[1]],others[1],True,is_input=True)})"
-            alts[method_name] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(val, ang, True, 4)}}}"}
+            alts[method_name] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(val, ang, True, 4)}}}", 'deps': others}
         return alts, methods
 
     def check_sine_possibility(self, t_def, target_angle):
@@ -357,7 +371,7 @@ class GeoSolverEngine:
         lit_cos = fr"{self.get_sym(ang)} = \arccos\left( \frac{{{self.get_sym(s1)}^2 + {self.get_sym(s2)}^2 - {self.get_sym(s3_opp)}^2}}{{2 * {self.get_sym(s1)} * {self.get_sym(s2)}}} \right)"
         num_cos = fr"\arccos\left( \frac{{{self.fmt(v1,s1,is_input=True)}^2 + {self.fmt(v2,s2,is_input=True)}^2 - {self.fmt(v3,s3_opp,is_input=True)}^2}}{{2 * {self.fmt(v1,s1,is_input=True)} * {self.fmt(v2,s2,is_input=True)}}} \right)"
         num_cos_full = f"{num_cos} = \mathbf{{{self.fmt(res, ang, True, 4)}}}"
-        alts["Coseno Inverso (LLL)"] = {'lit': lit_cos, 'num': num_cos_full}
+        alts["Coseno Inverso (LLL)"] = {'lit': lit_cos, 'num': num_cos_full, 'deps': [s1, s2, s3_opp]}
 
         alts, methods = self._generate_angle_alternatives(ang, res, t_def, "Coseno Inverso (LLL)", alts, methods)
         
@@ -367,7 +381,7 @@ class GeoSolverEngine:
         lit_final = alts[main_method]['lit']
         num_final_raw = alts[main_method]['num'].split(' = ')[0] # Hack for log_step
 
-        self.log_step(ang, main_method, f"Triangolo {t_def['name']}.", lit_final, num_final_raw, res, valid_methods=methods, alternatives=alts, deps=deps)
+        self.log_step(ang, main_method, f"Triangolo {t_def['name']}: noti i 3 lati.", lit_final, num_final_raw, res, valid_methods=methods, alternatives=alts, deps=deps)
         return True
 
     def solve_Sine_Side(self, s_known, a_known, a_target_opp, s_target, t_name):
@@ -408,7 +422,7 @@ class GeoSolverEngine:
             
             methods = ["180° - somma altri due angoli"]
             alts = {}
-            alts["180° - somma altri due angoli"] = {'lit': lit, 'num': num_full}
+            alts["180° - somma altri due angoli"] = {'lit': lit, 'num': num_full, 'deps': [a1, a2]}
             
             alts, methods = self._generate_angle_alternatives(a3, res, t_def, "180° - somma altri due angoli", alts, methods)
             
@@ -444,7 +458,7 @@ class GeoSolverEngine:
         
         if target:
             methods = [method]
-            alts = {method: {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(res, target, True, 4)}}}"}}
+            alts = {method: {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(res, target, True, 4)}}}", 'deps': deps}}
             
             # Check Alternatives (180, Sines, etc.)
             for t in self.tri_defs:
@@ -457,7 +471,7 @@ class GeoSolverEngine:
                         tot_str = "180^\circ" if self.unit != 'gon' else "200^g"
                         l_alt = fr"{self.get_sym(target)} = {tot_str} - ({self.get_sym(others[0])} + {self.get_sym(others[1])})"
                         n_alt = fr"{tot_str} - ({self.fmt(self.dati[others[0]],others[0],True,is_input=True)} + {self.fmt(self.dati[others[1]],others[1],True,is_input=True)})"
-                        alts[m_alt] = {'lit': l_alt, 'num': f"{n_alt} = \mathbf{{{self.fmt(res, target, True, 4)}}}"}
+                        alts[m_alt] = {'lit': l_alt, 'num': f"{n_alt} = \mathbf{{{self.fmt(res, target, True, 4)}}}", 'deps': others}
                     
                     # 2. Sines
                     pair = self.check_sine_possibility(t, target)
@@ -468,7 +482,7 @@ class GeoSolverEngine:
                         a_idx = t['angles'].index(target); s_opp = t['sides'][a_idx]
                         l_sin = fr"{self.get_sym(target)} = \arcsin\left( \frac{{{self.get_sym(s_opp)} \cdot \sin({self.get_sym(a_known)})}}{{{self.get_sym(s_known)}}} \right)"
                         n_sin = fr"\arcsin\left( \frac{{{self.fmt(self.dati[s_opp],s_opp,is_input=True)} \cdot \sin({self.fmt(self.dati[a_known],a_known,True,is_input=True)})}}{{{self.fmt(self.dati[s_known],s_known,is_input=True)}}} \right)"
-                        alts[m_sin] = {'lit': l_sin, 'num': f"{n_sin} = \mathbf{{{self.fmt(res, target, True, 4)}}}"}
+                        alts[m_sin] = {'lit': l_sin, 'num': f"{n_sin} = \mathbf{{{self.fmt(res, target, True, 4)}}}", 'deps': [s_known, a_known, s_opp]}
             
             self.log_step(target, method, desc, lit, num, res, valid_methods=methods, alternatives=alts, deps=deps)
             return True
@@ -483,10 +497,10 @@ class GeoSolverEngine:
         if self.area_mode is not None and self.area_mode != current_mode: return False
         
         valid_perms = []
-        if t_name == 'ABC': perms = [('c','d','beta'), ('d','e','gamma1'), ('c','e','alpha1')]
-        elif t_name == 'ADC': perms = [('a','b','delta'), ('a','e','gamma2'), ('b','e','alpha2')]
-        elif t_name == 'ABD': perms = [('c','b','alpha'), ('b','f','delta1'), ('c','f','beta1')]
-        elif t_name == 'BCD': perms = [('d','a','gamma'), ('a','f','delta2'), ('d','f','beta2')]
+        if t_name == 'ABC': perms = [('a','b','beta'), ('b','e','gamma1'), ('a','e','alpha1')]
+        elif t_name == 'ADC': perms = [('c','d','delta'), ('c','e','gamma2'), ('d','e','alpha2')]
+        elif t_name == 'ABD': perms = [('a','d','alpha'), ('d','f','delta1'), ('a','f','beta1')]
+        elif t_name == 'BCD': perms = [('b','c','gamma'), ('c','f','delta2'), ('b','f','beta2')]
         else: perms = []
 
         for p in perms:
@@ -505,7 +519,7 @@ class GeoSolverEngine:
             methods.append(mn)
             lit = fr"{self.get_sym(area_key)} = \frac{{1}}{{2}} \cdot {self.get_sym(s1k)} \cdot {self.get_sym(s2k)} \cdot \sin({self.get_sym(angk)})"
             num = fr"\frac{{1}}{{2}} \cdot {self.fmt(self.dati[s1k],s1k,is_input=True)} \cdot {self.fmt(self.dati[s2k],s2k,is_input=True)} \cdot \sin({self.fmt(self.dati[angk],angk,True,is_input=True)})"
-            alts[mn] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(val, area_key, True, 4)}}}"}
+            alts[mn] = {'lit': lit, 'num': f"{num} = \mathbf{{{self.fmt(val, area_key, True, 4)}}}", 'deps': [s1k, s2k, angk]}
 
         self.log_step(area_key, methods[0], f"Area {t_name}", alts[methods[0]]['lit'], alts[methods[0]]['num'].split(' = ')[0], val, valid_methods=methods, alternatives=alts, deps=[s1, s2, ang])
         return True
@@ -522,7 +536,7 @@ class GeoSolverEngine:
             
             if "180° - somma altri due angoli" not in valid_methods_list:
                 valid_methods_list.append("180° - somma altri due angoli")
-            alternatives_dict["180° - somma altri due angoli"] = {'lit': lit, 'num': full}
+            alternatives_dict["180° - somma altri due angoli"] = {'lit': lit, 'num': full, 'deps': others}
 
         if self.check_SSS_possibility(t_def, ang):
             s = t_def['sides']; a_idx = t_def['angles'].index(ang)
@@ -532,7 +546,7 @@ class GeoSolverEngine:
             full = f"{num} = \mathbf{{{final_res_str}}}"
             if "Coseno Inverso (LLL)" not in valid_methods_list:
                 valid_methods_list.append("Coseno Inverso (LLL)")
-            alternatives_dict["Coseno Inverso (LLL)"] = {'lit': lit, 'num': full}
+            alternatives_dict["Coseno Inverso (LLL)"] = {'lit': lit, 'num': full, 'deps': [s1, s2, s3_opp]}
 
         pair = self.check_sine_possibility(t_def, ang)
         if pair:
@@ -543,9 +557,98 @@ class GeoSolverEngine:
             full = f"{num} = \mathbf{{{final_res_str}}}"
             if "Teorema dei Seni" not in valid_methods_list:
                 valid_methods_list.append("Teorema dei Seni")
-            alternatives_dict["Teorema dei Seni"] = {'lit': lit, 'num': full}
+            alternatives_dict["Teorema dei Seni"] = {'lit': lit, 'num': full, 'deps': [s_known, a_known, s_opp]}
             
         return alternatives_dict, valid_methods_list
+
+    def _generate_side_alternatives(self, side, val, t_def, current_method_name, alternatives_dict, valid_methods_list):
+        final_res_str = self.fmt(val, side, True, 4)
+        
+        # Mapping: Il lato all'indice j è opposto all'angolo all'indice (j+1)%3
+        s_idx = t_def['sides'].index(side)
+        ang_opp_name = t_def['angles'][(s_idx + 1) % 3]
+        
+        # 1. Teorema del Coseno (LAL)
+        s_other1 = t_def['sides'][(s_idx + 1) % 3]
+        s_other2 = t_def['sides'][(s_idx + 2) % 3]
+        
+        if all(k in self.dati for k in [s_other1, s_other2, ang_opp_name]):
+            lit = fr"{self.get_sym(side)} = \sqrt{{{self.get_sym(s_other1)}^2 + {self.get_sym(s_other2)}^2 - 2 \cdot {self.get_sym(s_other1)} \cdot {self.get_sym(s_other2)} \cdot \cos({self.get_sym(ang_opp_name)})}}"
+            num = fr"\sqrt{{{self.fmt(self.dati[s_other1],s_other1,is_input=True)}^2 + {self.fmt(self.dati[s_other2],s_other2,is_input=True)}^2 - 2 \cdot {self.fmt(self.dati[s_other1],s_other1,is_input=True)} \cdot {self.fmt(self.dati[s_other2],s_other2,is_input=True)} \cdot \cos({self.fmt(self.dati[ang_opp_name],ang_opp_name,True,is_input=True)})}}"
+            full = f"{num} = \mathbf{{{final_res_str}}}"
+            
+            if "Teorema del Coseno (LAL)" not in valid_methods_list:
+                valid_methods_list.append("Teorema del Coseno (LAL)")
+            alternatives_dict["Teorema del Coseno (LAL)"] = {'lit': lit, 'num': full, 'deps': [s_other1, s_other2, ang_opp_name]}
+
+        # 2. Teorema dei Seni
+        if ang_opp_name in self.dati:
+            for i in range(3):
+                if t_def['sides'][i] == side: continue
+                s_k = t_def['sides'][i]
+                a_k = t_def['angles'][(i + 1) % 3]
+                if s_k in self.dati and a_k in self.dati:
+                    lit = fr"{self.get_sym(side)} = {self.get_sym(s_k)} \cdot \frac{{\sin({self.get_sym(ang_opp_name)})}}{{\sin({self.get_sym(a_k)})}}"
+                    num = fr"{self.fmt(self.dati[s_k], s_k, is_input=True)} \cdot \frac{{\sin({self.fmt(self.dati[ang_opp_name], ang_opp_name, True, is_input=True)})}}{{\sin({self.fmt(self.dati[a_k], a_k, True, is_input=True)})}}"
+                    full = f"{num} = \mathbf{{{final_res_str}}}"
+                    
+                    if "Teorema dei Seni" not in valid_methods_list:
+                        valid_methods_list.append("Teorema dei Seni")
+                    alternatives_dict["Teorema dei Seni"] = {'lit': lit, 'num': full, 'deps': [s_k, a_k, ang_opp_name]}
+                    break 
+
+        return alternatives_dict, valid_methods_list
+
+    def generate_step_description(self, target_key, available_keys):
+        relevant_triangles = []
+        
+        candidates = self.tri_defs
+        if self.main_diagonal == 'e':
+            candidates = [t for t in self.tri_defs if t['name'] in ['ABC', 'ADC']]
+        elif self.main_diagonal == 'f':
+            candidates = [t for t in self.tri_defs if t['name'] in ['ABD', 'BCD']]
+            
+        for t in candidates:
+            if target_key in t['sides'] or target_key in t['angles']:
+                relevant_triangles.append(t)
+        
+        if relevant_triangles:
+            descs = []
+            for t in relevant_triangles:
+                k_sides_idx = [i for i, s in enumerate(t['sides']) if s in available_keys]
+                k_angles_idx = [i for i, a in enumerate(t['angles']) if a in available_keys]
+                
+                ns = len(k_sides_idx)
+                na = len(k_angles_idx)
+                
+                txt = ""
+                if ns == 3:
+                    txt = "noti i 3 lati (LLL)"
+                elif ns == 2 and na >= 1:
+                    # Check SAS (LAL) - Angolo compreso
+                    is_sas = False
+                    for a_i in k_angles_idx:
+                        if ((a_i + 1) % 3) in k_sides_idx and ((a_i + 2) % 3) in k_sides_idx:
+                            is_sas = True; break
+                    txt = "noti 2 lati e l'angolo compreso (LAL)" if is_sas else "noti 2 lati e un angolo opposto (LLA)"
+                elif ns == 1 and na >= 2:
+                    # Check ASA (ALA) - Lato compreso
+                    is_asa = False
+                    for s_i in k_sides_idx:
+                        if ((s_i + 1) % 3) in k_angles_idx and ((s_i + 2) % 3) in k_angles_idx:
+                            is_asa = True; break
+                    txt = "noti un lato e i 2 angoli adiacenti (ALA)" if is_asa else "noti un lato e 2 angoli (AAL)"
+                elif ns + na > 0:
+                     s_lbl = "lato" if ns == 1 else "lati"
+                     a_lbl = "angolo" if na == 1 else "angoli"
+                     if ns > 0 and na > 0: txt = f"noti {ns} {s_lbl} e {na} {a_lbl}"
+                     elif ns > 0: txt = f"noti {ns} {s_lbl}"
+                     elif na > 0: txt = f"noti {na} {a_lbl}"
+                
+                if txt: descs.append(f"Triangolo {t['name']}: {txt}.")
+            
+            if descs: return " ".join(descs)
+        return None
 
     def solve(self):
         # Usa sempre il risolutore generale iterativo per garantire che tutte le strade
@@ -607,7 +710,7 @@ class GeoSolverEngine:
             full_num = f"{num} = \mathbf{{{self.fmt(Atot, 'Area', True, 4)}}}"
             
             method_name = "Somma Aree Parziali"
-            alts = {method_name: {'lit': lit, 'num': full_num}}
+            alts = {method_name: {'lit': lit, 'num': full_num, 'deps': ['Area1', 'Area2']}}
             
             self.steps.append({
                 'titolo': "Calcolo Area Totale", 'target_key': 'Area',
@@ -625,7 +728,7 @@ class GeoSolverEngine:
             full_num = f"{num} = \mathbf{{{self.fmt(P, 'Perimetro', True, 4)}}}"
             
             method_name = "Somma Lati Esterni"
-            alts = {method_name: {'lit': lit, 'num': full_num}}
+            alts = {method_name: {'lit': lit, 'num': full_num, 'deps': ['a','b','c','d']}}
             
             self.steps.append({
                 'titolo': "Calcolo Perimetro", 'target_key': 'Perimetro',
@@ -641,17 +744,17 @@ class GeoSolverEngine:
         options = []
 
         # Opzioni Triangoli (4 possibili)
-        can_ABC = 'c' in d and 'd' in d and 'beta' in d
-        options.append({ 'label': "Risolvo il Triangolo ABC (traccio AC)", 'diag': 'e', 'valid': can_ABC, 'msg': "Ottimo! Hai i lati 'c', 'd' e l'angolo compreso 'beta'. È un caso LAL perfetto." if can_ABC else "Mancano dati per ABC." })
+        can_ABC = 'a' in d and 'b' in d and 'beta' in d
+        options.append({ 'label': "Risolvo il Triangolo ABC (traccio AC)", 'diag': 'e', 'valid': can_ABC, 'msg': "Ottimo! Hai i lati 'a', 'b' e l'angolo compreso 'beta'. È un caso LAL perfetto." if can_ABC else "Mancano dati per ABC." })
         
-        can_ADC = 'a' in d and 'b' in d and 'delta' in d
-        options.append({ 'label': "Risolvo il Triangolo ADC (traccio AC)", 'diag': 'e', 'valid': can_ADC, 'msg': "Corretto! Hai 'a', 'b' e 'delta'." if can_ADC else "Non hai abbastanza elementi per ADC." })
+        can_ADC = 'c' in d and 'd' in d and 'delta' in d
+        options.append({ 'label': "Risolvo il Triangolo ADC (traccio AC)", 'diag': 'e', 'valid': can_ADC, 'msg': "Corretto! Hai 'c', 'd' e 'delta'." if can_ADC else "Non hai abbastanza elementi per ADC." })
         
-        can_ABD = 'c' in d and 'b' in d and 'alpha' in d
-        options.append({ 'label': "Risolvo il Triangolo ABD (traccio BD)", 'diag': 'f', 'valid': can_ABD, 'msg': "Esatto! Con 'c', 'b' e 'alpha' puoi calcolare la diagonale BD." if can_ABD else "Non conosci i lati/angoli per ABD." })
+        can_ABD = 'a' in d and 'd' in d and 'alpha' in d
+        options.append({ 'label': "Risolvo il Triangolo ABD (traccio BD)", 'diag': 'f', 'valid': can_ABD, 'msg': "Esatto! Con 'a', 'd' e 'alpha' puoi calcolare la diagonale BD." if can_ABD else "Non conosci i lati/angoli per ABD." })
         
-        can_BCD = 'a' in d and 'd' in d and 'gamma' in d
-        options.append({ 'label': "Risolvo il Triangolo BCD (traccio BD)", 'diag': 'f', 'valid': can_BCD, 'msg': "Bene! Hai 'd', 'a' e 'gamma'." if can_BCD else "Dati insufficienti per BCD." })
+        can_BCD = 'b' in d and 'c' in d and 'gamma' in d
+        options.append({ 'label': "Risolvo il Triangolo BCD (traccio BD)", 'diag': 'f', 'valid': can_BCD, 'msg': "Bene! Hai 'b', 'c' e 'gamma'." if can_BCD else "Dati insufficienti per BCD." })
 
         return options if any(o['valid'] for o in options) else None
 
@@ -664,14 +767,25 @@ def render_geometry_figure(engine, view_mode='input_only', step_idx_limit=None, 
         for i in range(min(step_idx_limit, len(plan))):
             visible_keys.add(plan[i]['target_key'])
             
-    if not all(k in d for k in ['c','d','beta']):
-        st.warning("Impossibile disegnare la figura: mancano dati fondamentali per la base (lato c, lato d, angolo beta).")
+    # --- FILTERING BASED ON MAIN DIAGONAL ---
+    md = engine.main_diagonal
+    if md == 'e':
+        if 'f' not in inputs: visible_keys.discard('f')
+        for k in ['beta1','beta2','delta1','delta2']:
+            if k not in inputs: visible_keys.discard(k)
+    elif md == 'f':
+        if 'e' not in inputs: visible_keys.discard('e')
+        for k in ['alpha1','alpha2','gamma1','gamma2']:
+            if k not in inputs: visible_keys.discard(k)
+            
+    if not all(k in d for k in ['a','b','beta']):
+        st.warning("Impossibile disegnare la figura: mancano dati fondamentali per la base (lato a, lato b, angolo beta).")
         return
 
     Ax, Ay = 0, 0
-    Bx, By = d['c'], 0
-    Cx = Bx + d['d'] * np.cos(np.pi - d['beta'])
-    Cy = By + d['d'] * np.sin(np.pi - d['beta'])
+    Bx, By = d['a'], 0
+    Cx = Bx + d['b'] * np.cos(np.pi - d['beta']) # The old code was d['d'] which I am assuming is wrong
+    Cy = By + d['b'] * np.sin(np.pi - d['beta']) # The old code was d['d'] which I am assuming is wrong
     Dx, Dy = None, None
     has_D = False
     
@@ -735,11 +849,11 @@ def render_geometry_figure(engine, view_mode='input_only', step_idx_limit=None, 
             if 90 < ang_lbl <= 270 or -270 <= ang_lbl < -90: ang_lbl += 180
             ax.text(mid[0], mid[1], lbl_text, ha='center', va='center', rotation=ang_lbl, fontsize=9, color=color, fontweight='bold', bbox=dict(facecolor='white', alpha=0.9, edgecolor='none', pad=0.2), zorder=5)
 
-    draw_side_custom((Ax,Ay), (Bx,By), 'c')
-    draw_side_custom((Bx,By), (Cx,Cy), 'd')
+    draw_side_custom((Ax,Ay), (Bx,By), 'a')
+    draw_side_custom((Bx,By), (Cx,Cy), 'b')
     if has_D:
-        draw_side_custom((Cx,Cy), (Dx,Dy), 'a')
-        draw_side_custom((Dx,Dy), (Ax,Ay), 'b')
+        draw_side_custom((Cx,Cy), (Dx,Dy), 'c')
+        draw_side_custom((Dx,Dy), (Ax,Ay), 'd')
 
     show_red_diag = st.session_state.get('strategy_solved', False) and st.session_state.interactive_mode
     selected_diag = st.session_state.get('chosen_diag_strategy', None)
@@ -786,7 +900,7 @@ def render_geometry_figure(engine, view_mode='input_only', step_idx_limit=None, 
             ax.text(c1x, c1y, "1", fontsize=30, color='gray', alpha=0.3, ha='center', va='center', fontweight='bold')
             ax.text(c2x, c2y, "2", fontsize=30, color='gray', alpha=0.3, ha='center', va='center', fontweight='bold')
 
-    r = max(d.get('c', 0), d.get('d', 0)) * 0.15
+    r = max(d.get('a', 0), d.get('b', 0)) * 0.15
     def draw_wedge_custom(center, p_start, p_end, key_ang, color_base, force_label=None, is_partial=False, has_partials=False):
         is_known = key_ang in visible_keys
         if not is_known: return
@@ -893,7 +1007,7 @@ with st.sidebar:
         st.dataframe(st.session_state.uploaded_df, height=200)
         
         df = st.session_state.uploaded_df
-        row_opts = [f"Riga {i+1}: AB={r.get('AB','?')}" for i, r in df.iterrows()]
+        row_opts = [f"Riga {i}: AB={r.get('AB','?')}" for i, r in df.iterrows()]
         sel_idx = st.selectbox("Scegli riga:", range(len(df)), format_func=lambda x: row_opts[x])
         
         if st.button("📥 IMPORTA DATI SELEZIONATI", type="secondary", use_container_width=True):
@@ -901,7 +1015,7 @@ with st.sidebar:
             
             # Reset inputs to avoid stale data
             keys_reset = [
-                'in_side_a','in_side_b','in_side_c','in_side_d','in_e','in_f',
+                'in_side_a','in_side_b','in_side_c','in_side_d','in_e','in_f','in_area',
                 'in_al','in_be','in_ga','in_de',
                 'in_al_d','in_al_m','in_al_s',
                 'in_be_d','in_be_m','in_be_s',
@@ -921,6 +1035,7 @@ with st.sidebar:
             if any(pd.notna(r.get(f"{k}_GON")) for k in keys_check): detected_fmt = 'GON (Centesimali)'
             elif any(pd.notna(r.get(f"{k}_SESS")) for k in keys_check): detected_fmt = 'DMS (Sessagesimali)'
             elif any(pd.notna(r.get(f"{k}_RAD")) for k in keys_check): detected_fmt = 'RAD (Radianti)'
+            elif any(pd.notna(r.get(f"{k}_DEC")) for k in keys_check): detected_fmt = 'DEG (Decimali)'
             elif any(pd.notna(r.get(f"{k}_DEG")) for k in keys_check): detected_fmt = 'DEG (Decimali)'
             
             if not detected_fmt:
@@ -933,14 +1048,17 @@ with st.sidebar:
             
             st.session_state.input_fmt = detected_fmt
             st.session_state.fmt_in_box = detected_fmt
+            st.session_state.data_imported = True
+            st.session_state.fmt_out_box = '-- Seleziona --'
             
             # Load sides
-            side_map = {'side_c': 'AB', 'side_d': 'BC', 'side_a': 'CD', 'side_b': 'DA'}
+            side_map = {'side_a': 'AB', 'side_b': 'BC', 'side_c': 'CD', 'side_d': 'DA'}
             for side_key, col_name in side_map.items():
                 if col_name in r and pd.notna(r[col_name]):
                     st.session_state[f"in_{side_key}"] = float(r[col_name])
             if 'DIAG_AC' in r and pd.notna(r['DIAG_AC']): st.session_state.in_e = float(r['DIAG_AC'])
             if 'DIAG_BD' in r and pd.notna(r['DIAG_BD']): st.session_state.in_f = float(r['DIAG_BD'])
+            if 'AREA' in r and pd.notna(r['AREA']): st.session_state.in_area = float(r['AREA'])
             
             # Load angles (raw values)
             for ang, col in [('al','ALFA'), ('be','BETA'), ('ga','GAMMA'), ('de','DELTA')]:
@@ -977,12 +1095,17 @@ with st.sidebar:
 
     st.markdown("---")
     # FIX 2: CONVERSIONE ANGOLI MANUALE
-    st.header("📐 Gestione Unità")
-    col_u1, col_u2 = st.columns(2)
-    st.session_state.input_fmt = col_u1.selectbox("Formato Input (Attuale)", ['GON (Centesimali)', 'DMS (Sessagesimali)', 'DEG (Decimali)', 'RAD (Radianti)'], index=0, key='fmt_in_box')
-    st.session_state.target_fmt = col_u2.selectbox("Converti A (Output)", ['GON (Centesimali)', 'DMS (Sessagesimali)', 'DEG (Decimali)', 'RAD (Radianti)'], index=0, key='fmt_out_box')
-    
-    st.button("🔄 CONVERTI VALORI", use_container_width=True, on_click=manual_conversion_callback)
+    if st.session_state.get('data_imported', False):
+        st.header("📐 Gestione Unità")
+        col_u1, col_u2 = st.columns(2)
+
+        opts = ['GON (Centesimali)', 'DMS (Sessagesimali)', 'DEG (Decimali)', 'RAD (Radianti)']
+        opts_out_placeholder = ['-- Seleziona --'] + opts
+
+        st.session_state.input_fmt = col_u1.selectbox("Formato Input (Attuale)", opts, key='fmt_in_box')
+        st.session_state.target_fmt = col_u2.selectbox("Converti A", opts_out_placeholder, key='fmt_out_box')
+        
+        st.button("🔄 CONVERTI VALORI", use_container_width=True, on_click=manual_conversion_callback)
 
     st.markdown("### Input Manuale")
     if st.button("🗑️ RESET CAMPI", on_click=full_reset, use_container_width=True): pass
@@ -998,7 +1121,8 @@ with st.sidebar:
             s = c3.number_input("''", key=f"{k}_s", step=0.1, format="%.2f", min_value=0.0, max_value=59.99)
             return np.radians(d + m/60 + s/3600) if (d!=0 or m!=0 or s!=0) else 0.0
         else:
-            val = st.number_input(lbl, key=k, format="%g")
+            unit_sym = 'gon' if u_code == 'gon' else '°' if u_code == 'deg' else 'rad'
+            val = st.number_input(f"{lbl} [{unit_sym}]", key=k, format="%g")
             if val == 0: return 0.0
             if u_code == 'gon': return val * (np.pi/200)
             if u_code == 'deg': return np.radians(val)
@@ -1006,12 +1130,13 @@ with st.sidebar:
 
     c1, c2 = st.columns(2)
     with c1:
-        st.number_input("Lato c (AB)", key='in_side_c', format="%g")
-        st.number_input("Lato d (BC)", key='in_side_d', format="%g")
-        st.number_input("Lato a (CD)", key='in_side_a', format="%g")
-        st.number_input("Lato b (DA)", key='in_side_b', format="%g")
+        st.number_input("Lato a (AB)", key='in_side_a', format="%g")
+        st.number_input("Lato b (BC)", key='in_side_b', format="%g")
+        st.number_input("Lato c (CD)", key='in_side_c', format="%g")
+        st.number_input("Lato d (DA)", key='in_side_d', format="%g")
         st.number_input("Diag. AC (opz)", key='in_e', format="%g")
         st.number_input("Diag. BD (opz)", key='in_f', format="%g")
+        st.number_input("Area (opz)", key='in_area', format="%g")
     with c2:
         ial = in_ang_widget("Angolo α (A)", 'in_al')
         ibe = in_ang_widget("Angolo β (B)", 'in_be')
@@ -1027,10 +1152,10 @@ with st.sidebar:
 
 # --- LOGICA MAIN ---
 if run:
-    # Mapping Input -> Engine (c=AB, d=BC, a=CD, b=DA)
-    raw = {'c':st.session_state.in_side_c, 'd':st.session_state.in_side_d, 'a':st.session_state.in_side_a, 'b':st.session_state.in_side_b,
+    # Mapping Input -> Engine (a=AB, b=BC, c=CD, d=DA)
+    raw = {'a':st.session_state.in_side_a, 'b':st.session_state.in_side_b, 'c':st.session_state.in_side_c, 'd':st.session_state.in_side_d,
            'e':st.session_state.in_e,'f':st.session_state.in_f,
-           'alpha':ial,'beta':ibe,'gamma':iga,'delta':ide}
+           'alpha':ial,'beta':ibe,'gamma':iga,'delta':ide, 'Area':st.session_state.in_area}
     clean = {k:v for k,v in raw.items() if v is not None and v > 1e-9}
     
     if len(clean) < 3:
@@ -1190,47 +1315,76 @@ if st.session_state.get('engine_instance'):
                         if st.form_submit_button("Conferma"):
                             chosen = next(o for o in st.session_state.quiz_target_options if o['label'] == ans_label)
                             
-                            fut_idx = chosen['plan_idx']
-                            
-                            if fut_idx != idx:
-                                step = plan.pop(fut_idx); plan.insert(idx, step)
-                                st.session_state.master_plan = plan
-                                st.session_state.quiz_options = None; st.session_state.quiz_target_options = None
-                            
-                            st.session_state.step_sub_state = 'ask_how'
-                            st.rerun()
+                            if not chosen['valid']:
+                                if chosen['plan_idx'] == -1:
+                                    st.error("Questo elemento non è calcolabile con i dati attuali o non è utile al momento.")
+                                else:
+                                    st.error("Non hai ancora i dati sufficienti per calcolare questo elemento! Devi trovare prima altri valori.")
+                            else:
+                                fut_idx = chosen['plan_idx']
+                                
+                                if fut_idx != idx:
+                                    step = plan.pop(fut_idx); plan.insert(idx, step)
+                                    st.session_state.master_plan = plan
+                                    st.session_state.quiz_options = None; st.session_state.quiz_target_options = None
+                                
+                                st.session_state.step_sub_state = 'ask_how'
+                                st.rerun()
 
                 elif st.session_state.step_sub_state == 'ask_how':
-                    st.markdown(f"""<div class='tutor-box'><div class='tutor-question'>🛠️ Come calcoliamo "{eng.get_name(curr['target_key'])}"?</div><div class='context-highlight'>{curr['desc']}</div></div>""", unsafe_allow_html=True)
+                    # --- NEW: Dynamic Description ---
+                    if hasattr(eng, 'generate_step_description'):
+                        dyn_desc = eng.generate_step_description(curr['target_key'], available_keys_now)
+                    else:
+                        dyn_desc = None
+                    final_desc = dyn_desc if dyn_desc else curr['desc']
+                    # --------------------------------
+                    st.markdown(f"""<div class='tutor-box'><div class='tutor-question'>🛠️ Come calcoliamo "{eng.get_name(curr['target_key'])}"?</div><div class='context-highlight'>{final_desc}</div></div>""", unsafe_allow_html=True)
                     
                     # --- DYNAMIC ALTERNATIVES INJECTION ---
                     target_key = curr['target_key']
-                    target_t_def = None
                     is_angle = any(x in target_key for x in ['alpha','beta','gamma','delta'])
+                    is_side = target_key in ['a','b','c','d','e','f']
 
                     updated_alts = curr.get('alternatives', {}).copy()
                     updated_methods = curr.get('valid_methods', []).copy()
 
-                    if is_angle:
-                        for t_def in eng.tri_defs:
-                            if target_key in t_def['angles']:
-                                target_t_def = t_def
-                                break
-                    
-                    if target_t_def:
+                    if is_angle or is_side:
                         temp_dati = {k: eng.dati[k] for k in available_keys_now if k in eng.dati}
                         temp_eng = GeoSolverEngine()
                         temp_eng.dati = temp_dati
                         temp_eng.unit = eng.unit
-                        
                         res_val = eng.dati[target_key]
-                        updated_alts, updated_methods = temp_eng._generate_angle_alternatives(
-                            target_key, res_val, target_t_def, curr['method'], updated_alts, updated_methods
-                        )
+
+                        for t_def in eng.tri_defs:
+                            if (is_angle and target_key in t_def['angles']) or (is_side and target_key in t_def['sides']):
+                                if is_angle:
+                                    updated_alts, updated_methods = temp_eng._generate_angle_alternatives(target_key, res_val, t_def, curr['method'], updated_alts, updated_methods)
+                                elif is_side:
+                                    updated_alts, updated_methods = temp_eng._generate_side_alternatives(target_key, res_val, t_def, curr['method'], updated_alts, updated_methods)
                     # --- END DYNAMIC INJECTION ---
 
+                    # FILTERING LOGIC: Strict check against available_keys_now
+                    final_valid_methods = []
+                    final_alts = {}
+
+                    for m in updated_methods:
+                        deps = []
+                        if m in updated_alts:
+                            deps = updated_alts[m].get('deps', [])
+                        elif m == curr['method']:
+                            deps = curr.get('dependencies', [])
+                        
+                        if all(k in available_keys_now for k in deps):
+                            final_valid_methods.append(m)
+                            if m in updated_alts:
+                                final_alts[m] = updated_alts[m]
+
+                    updated_methods = final_valid_methods
+                    updated_alts = final_alts
+
                     if st.session_state.quiz_options is None:
-                        st.session_state.quiz_options = generate_method_distractors(updated_methods)
+                        st.session_state.quiz_options = generate_method_distractors(final_valid_methods)
                     
                     with st.form(f"step_how_{idx}"):
                         ans = st.radio("Formula:", st.session_state.quiz_options)
